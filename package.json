@@ -46,6 +46,7 @@
     "/patches/puppeteer-core/24.8.1",
     "/patches/puppeteer-core/25.14.0",
     "/patches/puppeteer-core/25.16.0",
+    "/patches/puppeteer-core/26.1.0",
     "/patches/playwright-core/1.52.0",
     "/patches/playwright-core/1.64.1"
   ],
