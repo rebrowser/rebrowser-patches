@@ -182,7 +182,7 @@ If you already have your package patched and want to update to the latest versio
 All these versions are just wrappers around Node.js version of Playwright. You need to find `driver` folder inside your Playwright package and run this patch with `--packagePath=$yourDriverFolder/$yourPlatform/package`.
 
 ## Puppeteer support
-✅ Latest fully tested version: 25.16.0 (released 2026-10-22), drop-in packages `25.16.0`
+✅ Latest fully tested version: 26.1.0, drop-in packages `26.1.0`
 
 ## Playwright support
 Playwright patches include:
