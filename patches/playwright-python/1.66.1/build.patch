@@ -1,0 +1,171 @@
+diff --git a/README.md b/README.md
+index 1313b36..0d9c3b0 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,18 @@
++# rebrowser-playwright
++> ⚠️ This is the original [`playwright-python`](https://github.com/microsoft/playwright-python) patched with [`rebrowser-patches`](https://github.com/rebrowser/rebrowser-patches).
++>
++> 🕵️ The ultimate goal is to pass all automation detection tests presented in [`rebrowser-bot-detector`](https://github.com/rebrowser/rebrowser-bot-detector).
++>
++> 🪄 It's designed to be a drop-in replacement for the original `playwright` without changing your codebase. Each major and minor version of this repo matches the original repo, patch version could differ due to changes related to the patch itself.
++>
++> 📦 Install it with `pip install rebrowser-playwright` and import from `rebrowser_playwright` instead of `playwright`, e.g. `from rebrowser_playwright.sync_api import sync_playwright`. Everything below this box is the original playwright-python README.
++>
++> 🔍 On GitHub, each version branch has two commits, the original source and then the patched one, so the second commit shows exactly what changed. Release notes are in [rebrowser-patches releases](https://github.com/rebrowser/rebrowser-patches/releases).
++>
++> ☝️ Make sure to read: [Patches for Puppeteer and Playwright](https://rebrowser.net/docs/patches-for-puppeteer-and-playwright)
++>
++> 🐛 Please report any issues in the [`rebrowser-patches`](https://github.com/rebrowser/rebrowser-patches/issues) repo.
++
+ # 🎭 [Playwright](https://playwright.dev) for Python [![PyPI](https://badge.fury.io/py/playwright.svg)](https://pypi.python.org/pypi/playwright/) [![Join Discord](https://img.shields.io/badge/join-discord-infomational)](https://aka.ms/playwright/discord)
+ 
+ Playwright is a Python library to automate [Chromium](https://www.chromium.org/Home), [Firefox](https://www.mozilla.org/en-US/firefox/new/) and [WebKit](https://webkit.org/) browsers with a single API. Playwright delivers automation that is **ever-green**, **capable**, **reliable** and **fast**. [See how Playwright is better](https://playwright.dev/python).
+diff --git a/pyproject.toml b/pyproject.toml
+index e638b30..4288406 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,16 +1,16 @@
+ [build-system]
+-requires = ["setuptools==84.2.1", "setuptools-scm==10.3.4", "wheel==0.48.0", "auditwheel==6.7.0"]
++requires = ["setuptools==84.2.1", "wheel==0.48.0", "auditwheel==6.7.0"]
+ build-backend = "setuptools.build_meta"
+ 
+ [project]
+-name = "playwright"
++name = "rebrowser_playwright"
++version = "1.66.1"
+ description = "A high-level API to automate web browsers"
+ authors = [
+     {name = "Microsoft Corporation"}
+ ]
+ readme = "README.md"
+ license = "Apache-2.0"
+-dynamic = ["version"]
+ requires-python = ">=3.10"
+ # Please when changing dependencies run the following commands to update requirements.txt:
+ # - pip install uv==0.5.4
+@@ -32,34 +32,36 @@ classifiers = [
+ ]
+ 
+ [project.urls]
+-homepage = "https://github.com/Microsoft/playwright-python"
+-"Release notes" = "https://github.com/microsoft/playwright-python/releases"
++homepage = "https://github.com/rebrowser/rebrowser-playwright-python"
++"Release notes" = "https://github.com/rebrowser/rebrowser-patches/releases"
++Issues = "https://github.com/rebrowser/rebrowser-patches/issues"
+ 
+ [project.scripts]
+-playwright = "playwright.__main__:main"
++rebrowser_playwright = "rebrowser_playwright.__main__:main"
+ 
+ [project.entry-points.pyinstaller40]
+-hook-dirs = "playwright._impl.__pyinstaller:get_hook_dirs"
++hook-dirs = "rebrowser_playwright._impl.__pyinstaller:get_hook_dirs"
+ 
+ [tool.setuptools]
+ packages = [
+-    "playwright",
+-    "playwright.async_api",
+-    "playwright.sync_api",
+-    "playwright._impl",
+-    "playwright._impl.__pyinstaller",
+-    "playwright._impl.isomorphic",
+-    "playwright._impl.protocol",
+-    "playwright._impl.utils",
++    "rebrowser_playwright",
++    "rebrowser_playwright.async_api",
++    "rebrowser_playwright.sync_api",
++    "rebrowser_playwright._impl",
++    "rebrowser_playwright._impl.__pyinstaller",
++    "rebrowser_playwright._impl.isomorphic",
++    "rebrowser_playwright._impl.protocol",
++    "rebrowser_playwright._impl.utils",
+ ]
+ include-package-data = true
+ 
+ [tool.setuptools.exclude-package-data]
+ # The rules of the port, for the people who write it; not for the wheel.
+-"playwright._impl" = ["AGENTS.md"]
++"rebrowser_playwright._impl" = ["AGENTS.md"]
+ 
+-[tool.setuptools_scm]
+-version_file = "playwright/_repo_version.py"
++# setuptools_scm used to pick up py.typed from git; list it explicitly now
++[tool.setuptools.package-data]
++rebrowser_playwright = ["py.typed"]
+ 
+ [tool.pytest.ini_options]
+ addopts = "-Wall -rsx -vv -s"
+diff --git a/scripts/build_driver.py b/scripts/build_driver.py
+index bdf171b..8b8b3c3 100755
+--- a/scripts/build_driver.py
++++ b/scripts/build_driver.py
+@@ -159,6 +159,18 @@ def run_npm(args: List[str], cwd: Path) -> None:
+ 
+ def build_playwright_core(commit: str, work_dir: Path) -> Path:
+     """Build .upstream/ and extract its playwright-core package into work_dir."""
++    # rebrowser-patches: REBROWSER_DRIVER_TGZ points at the locally built, patched
++    # rebrowser-playwright-core tarball, which is used instead of building .upstream/.
++    local_tgz = os.environ.get("REBROWSER_DRIVER_TGZ")
++    if local_tgz:
++        print(f"Using local driver tarball {local_tgz}", flush=True)
++        with tarfile.open(local_tgz, "r:gz") as tar:
++            _extract_members(
++                tar,
++                work_dir,
++                [m for m in tar.getmembers() if m.name.startswith("package/")],
++            )
++        return work_dir / "package"
+     if upstream.local_changes():
+         raise SystemExit(
+             f"{upstream.UPSTREAM_DIR} has local changes. The driver bundles are named "
+@@ -270,7 +282,8 @@ def build(suffixes: Set[str]) -> None:
+         )
+         return
+ 
+-    upstream.require_checkout()
++    if not os.environ.get("REBROWSER_DRIVER_TGZ"):
++        upstream.require_checkout()
+     with tempfile.TemporaryDirectory(prefix="pw-driver-") as tmp_name:
+         work_dir = Path(tmp_name)
+         package_dir = build_playwright_core(commit, work_dir)
+diff --git a/setup.py b/setup.py
+index c1d589b..080d45b 100644
+--- a/setup.py
++++ b/setup.py
+@@ -157,7 +157,7 @@ class PlaywrightBDistWheelCommand(BDistWheelCommand):
+         shutil.rmtree("build", ignore_errors=True)
+         super().run()
+         os.makedirs("driver", exist_ok=True)
+-        os.makedirs("playwright/driver", exist_ok=True)
++        os.makedirs("rebrowser_playwright/driver", exist_ok=True)
+         self._download_and_extract_local_driver()
+ 
+         wheel = None
+@@ -211,9 +211,9 @@ class PlaywrightBDistWheelCommand(BDistWheelCommand):
+                 for file in files:
+                     from_path = os.path.join(dir_path, file)
+                     to_path = os.path.relpath(from_path, driver_root)
+-                    zip.write(from_path, f"playwright/driver/{to_path}")
++                    zip.write(from_path, f"rebrowser_playwright/driver/{to_path}")
+             zip.writestr(
+-                "playwright/driver/README.md",
++                "rebrowser_playwright/driver/README.md",
+                 f"{wheel_bundle['wheel']} driver package",
+             )
+         if wheel_location != base_wheel_location:
+@@ -248,10 +248,10 @@ class PlaywrightBDistWheelCommand(BDistWheelCommand):
+             zip_name = zip_names_for_current_system.pop()
+         ensure_driver_bundle(zip_name)
+         zip_file = driver_bundle_path(zip_name)
+-        if os.path.exists("playwright/driver"):
+-            shutil.rmtree("playwright/driver")
++        if os.path.exists("rebrowser_playwright/driver"):
++            shutil.rmtree("rebrowser_playwright/driver")
+         with zipfile.ZipFile(zip_file, "r") as zip:
+-            extractall(zip, "playwright/driver")
++            extractall(zip, "rebrowser_playwright/driver")
+ 
+ 
+ setup(

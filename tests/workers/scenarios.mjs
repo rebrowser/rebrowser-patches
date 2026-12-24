@@ -1,4 +1,4 @@
-// Functional-regression scenarios (29 per API family) run against one library build in one browser.
+// Functional-regression scenarios (31 per API family) run against one library build in one browser.
 // usage: node scenarios.mjs <importName> <pptr|pw> <chromePath> <portA> <portB>
 //   portA = fixture site 127.0.0.1:<portA>, portB = fixture site localhost:<portB> (a different site -> OOPIF);
 //   both are served by the test runner. The patch mode comes from REBROWSER_PATCHES_RUNTIME_FIX_MODE.
@@ -483,6 +483,23 @@ await runScenario('exposeFunction-after-reload', async page => {
   await page.reload()
   await page.click('#go')
   eq(await poll(async () => (await page.$eval('#out', el => el.textContent)) || false, 6000), '5', '#out after reload')
+})
+
+// 30 (the page keeps a reference, removes the exposed function from the global and calls it while still loading)
+await runScenario('exposeFunction-removed-from-window', async page => {
+  await page.exposeFunction('nodeAdd', (a, b) => a + b)
+  await page.goto(urlA('expose-detached.html'))
+  const v = await poll(async () => (await page.$eval('#out', el => el.textContent)) || false, 6000)
+  eq(v, '5|undefined', '#out text')
+})
+
+// 31 (a frame inside an out-of-process iframe, in the same process as that iframe, belongs to the iframe's session)
+await runScenario('iframe-nested-in-oopif', async page => {
+  await page.goto(urlA('oopif-nested.html'))
+  const inner = await poll(() => page.frames().find(f => f.url().endsWith('/frame.html?id=inner')), 6000)
+  const v = await poll(async () => { const r = await readFrame(inner); return r.startsWith('http') && r }, 6000)
+  eq(v, FRAME_EXPECT(`http://localhost:${ports.B}`), 'nested frame DOM')
+  check(await inner.waitForSelector('#fid', { timeout: 5000 }), 'waitForSelector returned null in the nested frame')
 })
 
 // ---- shutdown: clean close with a deadline, then reap anything left over ----

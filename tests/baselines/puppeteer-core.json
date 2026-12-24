@@ -31,7 +31,9 @@
     "page-scuttles-self",
     "iframe-churn-long-evaluate",
     "exposeFunction-called-on-load",
-    "exposeFunction-after-reload"
+    "exposeFunction-after-reload",
+    "exposeFunction-removed-from-window",
+    "iframe-nested-in-oopif"
   ],
   "modes": {
     "default": {
@@ -51,6 +53,11 @@
         },
         {
           "scenario": "exposeFunction-after-reload",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it since #69 was fixed"
+        },
+        {
+          "scenario": "exposeFunction-removed-from-window",
           "issue": "by design",
           "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it since #69 was fixed"
         },

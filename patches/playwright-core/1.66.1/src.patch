@@ -1,0 +1,637 @@
+diff --git a/src/server/chromium/chromium.ts b/src/server/chromium/chromium.ts
+index e32efac..f1d1198 100644
+--- a/src/server/chromium/chromium.ts
++++ b/src/server/chromium/chromium.ts
+@@ -375,6 +375,21 @@ export class Chromium extends BrowserType {
+       if (proxyBypassRules.length > 0)
+         chromeArguments.push(`--proxy-bypass-list=${proxyBypassRules.join(';')}`);
+     }
++    // rebrowser-patches: hide navigator.webdriver with --disable-blink-features=AutomationControlled,
++    // merged with the user's own --disable-blink-features, and drop the default switches pages can notice:
++    // popups opened without a click, history updates past 200 in 10 s and unpartitioned third-party storage.
++    // REBROWSER_PATCHES_WEBDRIVER_FIX=0 turns all of it off.
++    if (process.env['REBROWSER_PATCHES_WEBDRIVER_FIX'] !== '0') {
++      const featuresPrefix = '--disable-features=';
++      const patchedArguments = chromeArguments
++          .filter(arg => arg !== '--disable-ipc-flooding-protection' && arg !== '--disable-popup-blocking')
++          .map(arg => arg.startsWith(featuresPrefix) ? featuresPrefix + arg.substring(featuresPrefix.length).split(',').filter(f => f !== 'ThirdPartyStoragePartitioning').join(',') : arg);
++      const blinkPrefix = '--disable-blink-features=';
++      const userBlinkFeatures = args.filter(arg => arg.startsWith(blinkPrefix)).flatMap(arg => arg.substring(blinkPrefix.length).split(',')).map(f => f.trim()).filter(Boolean);
++      patchedArguments.push(blinkPrefix + [...new Set(['AutomationControlled', ...userBlinkFeatures])].join(','));
++      patchedArguments.push(...args.filter(arg => !arg.startsWith(blinkPrefix)));
++      return patchedArguments;
++    }
+     chromeArguments.push(...args);
+     return chromeArguments;
+   }
+diff --git a/src/server/chromium/crConnection.ts b/src/server/chromium/crConnection.ts
+index 6837abd..d143358 100644
+--- a/src/server/chromium/crConnection.ts
++++ b/src/server/chromium/crConnection.ts
+@@ -107,6 +107,10 @@ export class CRConnection extends SdkObject {
+ 
+ type SessionEventListener = (method: string, params?: Object) => void;
+ 
++// rebrowser-patches: isolated world used to look up main-world context ids; one random name per process
++const rebrowserLookupWorldName = [...Array(Math.floor(Math.random() * (10 + 1)) + 10)].map(() => Math.random().toString(36)[2]).join('');
++let rebrowserFallbackWarned = false;
++
+ export class CRSession extends SdkObject<Protocol.EventMap & ConnectionEventMap> {
+   private readonly _connection: CRConnection;
+   private _eventListener?: SessionEventListener;
+@@ -211,6 +215,185 @@ export class CRSession extends SdkObject<Protocol.EventMap & ConnectionEventMap>
+     }
+     this._callbacks.clear();
+   }
++
++  async __re__emitExecutionContext({
++    world,
++    targetId,
++    frame = null
++  }: any) {
++    const fixMode = process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] || 'addBinding';
++    // the name Playwright expects for its utility world (see CRPage.utilityWorldName), workers have no utility world
++    const utilityWorldName = frame?._page?.delegate?.utilityWorldName || 'util';
++    process.env['REBROWSER_PATCHES_DEBUG'] && console.log(`[rebrowser-patches][crSession] targetId = ${targetId}, world = ${world}, frame = ${frame ? 'Y' : 'N'}, fixMode = ${fixMode}`);
++
++    let contextPayload;
++    if (world === 'utility') {
++      // both modes: a real isolated world with the utility name
++      const contextId = await this.__re__getIsolatedWorld({ client: this, frameId: targetId, worldName: utilityWorldName });
++      contextPayload = { id: contextId, name: utilityWorldName, auxData: { frameId: targetId, isDefault: false } };
++    } else if (fixMode === 'alwaysIsolated' && frame) {
++      // main world requested: give an isolated world that looks like the main one
++      const contextId = await this.__re__getIsolatedWorld({ client: this, frameId: targetId, worldName: utilityWorldName });
++      contextPayload = { id: contextId, name: '', auxData: { frameId: targetId, isDefault: true } };
++    } else {
++      // addBinding mode, and workers in every mode (workers have no isolated worlds)
++      const contextId = await this.__re__getMainWorld({ client: this, frameId: targetId, isWorker: frame === null });
++      contextPayload = { id: contextId, name: '', auxData: { frameId: targetId, isDefault: true } };
++    }
++    if (!contextPayload.id)
++      throw new Error('[rebrowser-patches] cannot get execution context id');
++
++    this.emit('Runtime.executionContextCreated', {
++      context: contextPayload as any
++    });
++  }
++  async __re__getMainWorld({ client, frameId, isWorker = false }: any) {
++    // rebrowser-patches: learn the main world's context id without running anything in the page, so there is
++    // nothing for page scripts to notice. Only if that can't work (e.g. Chrome changes its object id format), fall back
++    // to the binding handshake.
++    for (let attempt = 1; ; attempt++) {
++      try {
++        const contextId = await this.__re__getMainWorldIdByObject({ client, frameId, isWorker });
++        if (contextId)
++          return contextId;
++        break;
++      } catch (error: any) {
++        process.env['REBROWSER_PATCHES_DEBUG'] && console.log(`[rebrowser-patches][getMainWorld] object lookup failed (attempt = ${attempt}):`, error);
++        // A frame that goes away or navigates during the lookup is no reason for the handshake, which touches every
++        // frame of the page: look again if the document was replaced, give up if the frame or the target is gone.
++        const message = String(error?.message);
++        const replaced = /Cannot find context|does not belong to the document|Could not find (node|object)|navigated/i.test(message);
++        if (replaced && attempt < 5)
++          continue;
++        if (replaced || /No frame for given id|Session with given id|closed|crashed/i.test(message))
++          throw error;
++        break;
++      }
++    }
++    if (!rebrowserFallbackWarned) {
++      rebrowserFallbackWarned = true;
++      console.warn('[rebrowser-patches] could not look up the page\'s context id without touching the page; falling back to a binding handshake that page scripts can notice. Please report this with your Chrome version. REBROWSER_PATCHES_RUNTIME_FIX_MODE=alwaysIsolated avoids it.');
++    }
++    return this.__re__getMainWorldByBinding({ client, frameId, isWorker });
++  }
++  // A worker evaluates `this` in its only context. A frame reads `document` in an isolated world and resolves that
++  // node again without a context, which lands in the frame's main world. Either way the remote object id is
++  // "<isolate>.<contextId>.<id>".
++  async __re__getMainWorldIdByObject({ client, frameId, isWorker }: any) {
++    const objectGroup = 'g' + Math.random().toString(36).slice(2);
++    let objectId: string | undefined;
++    try {
++      if (isWorker) {
++        objectId = (await client.send('Runtime.evaluate', { expression: 'this', objectGroup })).result.objectId;
++      } else {
++        const { executionContextId } = await client.send('Page.createIsolatedWorld', { frameId, worldName: rebrowserLookupWorldName, grantUniveralAccess: true });
++        const { result } = await client.send('Runtime.evaluate', { expression: 'document', contextId: executionContextId, objectGroup });
++        const { node } = await client.send('DOM.describeNode', { objectId: result.objectId });
++        objectId = (await client.send('DOM.resolveNode', { backendNodeId: node.backendNodeId, objectGroup })).object.objectId;
++      }
++    } finally {
++      client.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {});
++    }
++    const match = /^-?\d+\.(\d+)\.\d+$/.exec(objectId || '');
++    process.env['REBROWSER_PATCHES_DEBUG'] && console.log(`[rebrowser-patches][getMainWorldIdByObject] frameId = ${frameId}, objectId = ${objectId}`);
++    return match ? Number(match[1]) : undefined;
++  }
++  async __re__getMainWorldByBinding({ client, frameId, isWorker = false }: any) {
++    let contextId: any;
++    let identifier: any;
++
++    // random name to make it harder to detect for any 3rd party script by watching window object and events
++    const randomName = [...Array(Math.floor(Math.random() * (10 + 1)) + 10)].map(() => Math.random().toString(36)[2]).join('');
++    process.env['REBROWSER_PATCHES_DEBUG'] && console.log(`[rebrowser-patches][getMainWorld] binding name = ${randomName}`);
++
++    // add the binding
++    await client.send('Runtime.addBinding', {
++      name: randomName,
++    });
++
++    // listen for 'Runtime.bindingCalled' event
++    const bindingCalledHandler = ({ name, payload, executionContextId }: any) => {
++      process.env['REBROWSER_PATCHES_DEBUG'] && console.log('[rebrowser-patches][bindingCalledHandler]', {
++        name,
++        payload,
++        executionContextId
++      });
++      if (contextId > 0) {
++        // already acquired the id
++        return;
++      }
++      if (name !== randomName) {
++        // ignore irrelevant bindings
++        return;
++      }
++      if (payload !== frameId) {
++        // ignore irrelevant frames
++        return;
++      }
++      contextId = executionContextId;
++      // remove this listener
++      client.off('Runtime.bindingCalled', bindingCalledHandler);
++    };
++    client.on('Runtime.bindingCalled', bindingCalledHandler);
++
++    try {
++      if (isWorker) {
++        // workers don't support `Page.addScriptToEvaluateOnNewDocument` and `Page.createIsolatedWorld`, but there are no iframes inside of them, so it's safe to just use Runtime.evaluate
++        await client.send('Runtime.evaluate', {
++          expression: `this['${randomName}']('${frameId}')`,
++        });
++      } else {
++        // we could call the binding right from `addScriptToEvaluateOnNewDocument`, but this way it will be called in all existing frames and it's hard to distinguish children from the parent
++        ({ identifier } = await client.send('Page.addScriptToEvaluateOnNewDocument', {
++          // use `window`, not `self`: pages can reassign `self` (or make it throw, e.g. LavaMoat scuttling), `window` is unforgeable
++          source: `document.addEventListener('${randomName}', (e) => e.detail && window['${randomName}'](e.detail.frameId), { once: true })`,
++          runImmediately: true,
++        }));
++
++        // create new isolated world for this frame
++        const createIsolatedWorldResult = await client.send('Page.createIsolatedWorld', {
++          frameId,
++          // use randomName for worldName to distinguish from normal utility world
++          worldName: randomName,
++          grantUniveralAccess: true,
++        });
++
++        // emit event in the specific frame from the isolated world
++        await client.send('Runtime.evaluate', {
++          expression: `document.dispatchEvent(new CustomEvent('${randomName}', { detail: { frameId: '${frameId}' } }))`,
++          contextId: createIsolatedWorldResult.executionContextId,
++        });
++      }
++    } finally {
++      // don't leave the handshake behind: a native function with a random name on the global object is easy to spot,
++      // and the binding and the listener were added to every document of this session (an event without details uses
++      // up the listener)
++      const ignore = () => {};
++      client.off('Runtime.bindingCalled', bindingCalledHandler);
++      client.send('Runtime.removeBinding', { name: randomName }).catch(ignore);
++      if (identifier)
++        client.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(ignore);
++      if (isWorker) {
++        client.send('Runtime.evaluate', { expression: `delete this['${randomName}']` }).catch(ignore);
++      } else {
++        client.send('Page.addScriptToEvaluateOnNewDocument', { source: `delete window['${randomName}']; document.dispatchEvent(new CustomEvent('${randomName}'))`, runImmediately: true })
++            .then((script: any) => client.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script.identifier }))
++            .catch(ignore);
++      }
++    }
++
++    process.env['REBROWSER_PATCHES_DEBUG'] && console.log(`[rebrowser-patches][getMainWorld] result:`, { contextId });
++    return contextId;
++  }
++  async __re__getIsolatedWorld({ client, frameId, worldName }: any) {
++    const createIsolatedWorldResult = await client.send('Page.createIsolatedWorld', {
++      frameId,
++      worldName,
++      grantUniveralAccess: true,
++    });
++    process.env['REBROWSER_PATCHES_DEBUG'] && console.log(`[rebrowser-patches][getIsolatedWorld] result:`, createIsolatedWorldResult);
++    return createIsolatedWorldResult.executionContextId;
++  }
+ }
+ 
+ export class CDPSession extends SdkObject {
+diff --git a/src/server/chromium/crDevTools.ts b/src/server/chromium/crDevTools.ts
+index 74aa11c..747805e 100644
+--- a/src/server/chromium/crDevTools.ts
++++ b/src/server/chromium/crDevTools.ts
+@@ -64,7 +64,11 @@ export class CRDevTools {
+       }).catch(e => null);
+     });
+     Promise.all([
+-      session.send('Runtime.enable'),
++      (() => {
++        if (process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] === '0') {
++          return session.send('Runtime.enable', {})
++        }
++      })(),
+       session.send('Runtime.addBinding', { name: kBindingName }),
+       session.send('Page.enable'),
+       session.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+diff --git a/src/server/chromium/crPage.ts b/src/server/chromium/crPage.ts
+index 3797e28..ab9190c 100644
+--- a/src/server/chromium/crPage.ts
++++ b/src/server/chromium/crPage.ts
+@@ -108,7 +108,8 @@ export class CRPage implements PageDelegate {
+     this._page = new Page(this, browserContext);
+     // Create a unique utility world for this Playwright instance, just in case there
+     // are multiple instances of Playwright connected to the same browser page.
+-    this.utilityWorldName = `__playwright_utility_world_${this._page.guid}`;
++    // rebrowser-patches: hide the utility world name, set REBROWSER_PATCHES_UTILITY_WORLD_NAME=0 to keep the original
++    this.utilityWorldName = process.env['REBROWSER_PATCHES_UTILITY_WORLD_NAME'] !== '0' ? (process.env['REBROWSER_PATCHES_UTILITY_WORLD_NAME'] || 'util') : `__playwright_utility_world_${this._page.guid}`;
+     this._networkManager = new CRNetworkManager(this._page, null);
+     // Sync any browser context state to the network manager. This does not talk over CDP because
+     // we have not connected any sessions to the network manager yet.
+@@ -579,7 +580,8 @@ class FrameSession {
+       }),
+       this._client.send('Log.enable', {}),
+       lifecycleEventsEnabled = this._client.send('Page.setLifecycleEventsEnabled', { enabled: true }),
+-      this._client.send('Runtime.enable', {}),
++      // rebrowser-patches: skip Runtime.enable
++      process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] === '0' ? this._client.send('Runtime.enable', {}) : Promise.resolve(),
+       this._client.send('Page.addScriptToEvaluateOnNewDocument', {
+         source: '',
+         worldName: this._crPage.utilityWorldName,
+@@ -634,7 +636,8 @@ class FrameSession {
+     promises.push(this._firstNonInitialNavigationCommittedPromise);
+     await Promise.all(promises);
+ 
+-    if (browserOptions.isWebView) {
++    // rebrowser-patches: contexts are created on demand, so there is nothing to wait for
++    if (browserOptions.isWebView && process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] === '0') {
+       // Android WebView's devtools endpoint sometimes acknowledges Runtime.enable
+       // without replaying the pre-existing execution contexts. Cycle
+       // Runtime.disable/enable until the default context is reported.
+@@ -878,6 +881,9 @@ class FrameSession {
+   private _initializeWorker(session: CRSession, event: Protocol.Target.attachedToTargetPayload) {
+     const url = event.targetInfo.url;
+     const worker = new Worker(this._page, url);
++    // rebrowser-patches: keep the target id and session to create the execution context on demand
++    worker._rebrowserTargetId = event.targetInfo.targetId;
++    worker._rebrowserSession = session;
+     this._page.addWorker(event.sessionId, worker);
+     this._workerSessions.set(event.sessionId, session);
+     session.once('Runtime.executionContextCreated', async event => {
+@@ -887,8 +893,10 @@ class FrameSession {
+       session.on('Inspector.workerScriptLoaded', () => worker.workerScriptLoaded());
+     else
+       worker.workerScriptLoaded();
+-    // This might fail if the target is closed before we initialize.
+-    void session._sendMayFail('Runtime.enable');
++    if (process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] === '0') {
++      // This might fail if the target is closed before we initialize.
++      void session._sendMayFail('Runtime.enable');
++    }
+     // Dedicated workers inherit the user agent, but not the Accept-Language and
+     // navigator.languages that the page's user agent override sets from the locale.
+     const options = this._crPage._browserContext._options;
+@@ -982,7 +990,20 @@ class FrameSession {
+   async _onBindingCalled(event: Protocol.Runtime.bindingCalledPayload) {
+     const pageOrError = await this._crPage._page.waitForInitializedOrError();
+     if (!(pageOrError instanceof Error)) {
+-      const context = this._contextIdToContext.get(event.executionContextId);
++      let context = this._contextIdToContext.get(event.executionContextId);
++      // rebrowser-patches: without Runtime events a main world gets a context only when it is first used, so a
++      // binding call (JSON payload) may come from one we don't know yet. Create this session's main contexts on
++      // demand and look again.
++      if (!context && process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] !== '0' && event.payload.startsWith('{')) {
++        for (const frame of this._page.frameManager.frames()) {
++          if (frame._rebrowserSession() !== this._client)
++            continue;
++          await frame.context('main').catch(() => {});
++          context = this._contextIdToContext.get(event.executionContextId);
++          if (context)
++            break;
++        }
++      }
+       if (context)
+         await this._page.onBindingCalled(event.payload, context);
+     }
+diff --git a/src/server/chromium/crServiceWorker.ts b/src/server/chromium/crServiceWorker.ts
+index 908f163..8d98094 100644
+--- a/src/server/chromium/crServiceWorker.ts
++++ b/src/server/chromium/crServiceWorker.ts
+@@ -35,6 +35,9 @@ export class CRServiceWorker extends Worker {
+   constructor(browserContext: CRBrowserContext, session: CRSession, url: string) {
+     super(browserContext, url);
+     this._session = session;
++    // rebrowser-patches: lets Worker create the context on demand
++    this._rebrowserSession = session;
++    this._rebrowserTargetId = 'serviceworker';
+     this.browserContext = browserContext;
+     if (!process.env.PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK)
+       this._networkManager = new CRNetworkManager(null, this);
+@@ -67,7 +70,8 @@ export class CRServiceWorker extends Worker {
+       this.browserContext.emit(BrowserContext.Events.Console, message);
+     });
+ 
+-    session.send('Runtime.enable', {}).catch(e => {});
++    if (process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] === '0')
++      session.send('Runtime.enable', {}).catch(e => {});
+     if (browserContext._options.timezoneId)
+       emulateTimezone(session, browserContext._options.timezoneId).catch(error => debugLogger.log('error', error));
+     session.send('Runtime.runIfWaitingForDebugger').catch(e => {});
+diff --git a/src/server/frames.ts b/src/server/frames.ts
+index a3cd55b..a71b4cf 100644
+--- a/src/server/frames.ts
++++ b/src/server/frames.ts
+@@ -35,7 +35,7 @@ import { helper } from './helper';
+ import { SdkObject } from './instrumentation';
+ import * as js from './javascript';
+ import * as network from './network';
+-import { Page, ariaSnapshotJSONForFrame } from './page';
++import { Page, PageBinding, ariaSnapshotJSONForFrame } from './page';
+ import { isAbortError, nullProgress, ProgressController, raceUncancellableOperationWithCleanup } from './progress';
+ import * as types from './types';
+ import { isSessionClosedError } from './protocolError';
+@@ -264,6 +264,13 @@ export class FrameManager {
+       frame._currentDocument = { documentId, request: undefined };
+     }
+ 
++    // rebrowser-patches: there are no Runtime events, so drop this frame's old contexts when a new document commits
++    if (process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] !== '0' && frame._rebrowserSession()) {
++      frame._rebrowserDropContexts();
++      // and add the page binding again: Chrome drops it on navigation without Runtime.enable (crbug.com/382473087)
++      if (this._page.browserContext.needsPlaywrightBinding())
++        frame._rebrowserSession().send('Runtime.addBinding', { name: PageBinding.kBindingName }).catch(() => {});
++    }
+     frame._onClearLifecycle();
+     const navigationEvent: NavigationEvent = { url, name, newDocument: frame._currentDocument, isPublic: true };
+     this._fireInternalFrameNavigation(frame, navigationEvent);
+@@ -522,6 +529,8 @@ export class Frame extends SdkObject<FrameEventMap> {
+   private _parentFrame: Frame | null;
+   _url = '';
+   private _contextData = new Map<types.World, ContextData>();
++  // rebrowser-patches: in-flight context acquisitions, keyed by world, to dedupe concurrent callers
++  private _rebrowserAcquiring = new Map<types.World, Promise<void>>();
+   private _childFrames = new Set<Frame>();
+   _name = '';
+   _inflightRequests = new Set<network.Request>();
+@@ -785,14 +794,63 @@ export class Frame extends SdkObject<FrameEventMap> {
+     return await progress.race(this._page.delegate.getFrameElement(this));
+   }
+ 
+-  context(world: types.World): Promise<dom.FrameExecutionContext> {
++  // rebrowser-patches: destroy the contexts of this frame only (not the whole session), and forget them in the sessions
++  // that created them: there are no Runtime events to do it
++  _rebrowserDropContexts() {
++    const delegate: any = this._page.delegate;
++    if (!delegate?._mainFrameSession)
++      return;
++    for (const session of delegate._sessions.values())
++      session._destroyExecutionContextsForFrame(this);
++    for (const data of this._contextData.values()) {
++      if (data.context)
++        this.contextDestroyed(data.context);
++    }
++  }
++
++  // rebrowser-patches: CDP session of this frame (its own or its closest out-of-process ancestor's), only for
++  // Chromium pages. The main frame has no local root yet while its page initializes, and a detached frame has none.
++  _rebrowserSession(): any {
++    const delegate: any = this._page.delegate;
++    if (!delegate?._mainFrameSession)
++      return undefined;
++    for (let frame: Frame | null = this; frame; frame = frame.parentFrame()) {
++      const session = delegate.localRootSession(frame._id);
++      if (session)
++        return session._client;
++    }
++    return delegate._mainFrameSession._client;
++  }
++
++  context(world: types.World, useContextPromise = false): Promise<dom.FrameExecutionContext> {
+     if (this._page.delegate.noUtilityWorld?.())
+       world = 'main';
+-    return this._contextData.get(world)!.contextPromise.then(contextOrDestroyedError => {
+-      if (contextOrDestroyedError instanceof js.ExecutionContext)
+-        return contextOrDestroyedError;
+-      throw contextOrDestroyedError.destroyedError;
+-    });
++    const session = process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] !== '0' ? this._rebrowserSession() : undefined;
++    if (!session || this._contextData.get(world)!.context || useContextPromise) {
++      return this._contextData.get(world)!.contextPromise.then(contextOrDestroyedError => {
++        if (contextOrDestroyedError instanceof js.ExecutionContext)
++          return contextOrDestroyedError;
++        throw contextOrDestroyedError.destroyedError;
++      });
++    }
++
++    // rebrowser-patches: create the context on demand instead of waiting for Runtime events.
++    // Dedupe concurrent callers so parallel evaluate() calls don't each create (and destroy) a world.
++    if (!this._rebrowserAcquiring.has(world)) {
++      const acquiring = session.__re__emitExecutionContext({
++        world,
++        targetId: this._id,
++        frame: this,
++      }).catch((error: Error) => {
++        if (error.message.includes('No frame for given id found'))
++          throw new Error('Frame was detached');
++        throw error;
++      }).finally(() => {
++        this._rebrowserAcquiring.delete(world);
++      });
++      this._rebrowserAcquiring.set(world, acquiring);
++    }
++    return this._rebrowserAcquiring.get(world)!.then(() => this.context(world, true));
+   }
+ 
+   mainContext(): Promise<dom.FrameExecutionContext> {
+@@ -963,6 +1021,34 @@ export class Frame extends SdkObject<FrameEventMap> {
+       const waitUntil = options.waitUntil === undefined ? 'load' : options.waitUntil;
+       progress.log(`setting frame content, waiting until "${waitUntil}"`);
+       const context = await progress.race(this.utilityContext());
++      const rebrowserSession = process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] !== '0' ? this._rebrowserSession() : undefined;
++      if (rebrowserSession) {
++        // rebrowser-patches: the console tag below needs Runtime.enable, use Page.documentOpened instead
++        const openedPromise = new ManualPromise<void>();
++        const onDocumentOpened = (event: { frame: { id: string } }) => {
++          if (event.frame.id !== this._id)
++            return;
++          rebrowserSession.off('Page.documentOpened', onDocumentOpened);
++          // Clear lifecycle right after document.open(), same as the console tag does.
++          this._onClearLifecycle();
++          openedPromise.resolve();
++        };
++        rebrowserSession.on('Page.documentOpened', onDocumentOpened);
++        try {
++          progress.setAllowConcurrentOrNestedRaces(true);
++          const lifecyclePromise = progress.race(openedPromise).then(() => this.waitForLoadState(progress, waitUntil));
++          const contentPromise = progress.race(context.evaluate(({ html }) => {
++            document.open();
++            document.write(html);
++            document.close();
++          }, { html }));
++          await Promise.all([contentPromise, lifecyclePromise]);
++          progress.setAllowConcurrentOrNestedRaces(false);
++        } finally {
++          rebrowserSession.off('Page.documentOpened', onDocumentOpened);
++        }
++        return null;
++      }
+       const tagPromise = new ManualPromise<void>();
+       this._page.frameManager._consoleMessageTags.set(tag, () => {
+         // Clear lifecycle right after document.open() - see 'tag' below.
+@@ -1752,6 +1838,8 @@ export class Frame extends SdkObject<FrameEventMap> {
+         data.context.contextDestroyed(error);
+       data.contextPromise.resolve({ destroyedError: error });
+     }
++    if (process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] !== '0')
++      this._rebrowserDropContexts();
+     if (this._parentFrame)
+       this._parentFrame._childFrames.delete(this);
+     this._parentFrame = null;
+diff --git a/src/server/javascript.ts b/src/server/javascript.ts
+index 2719569..5501530 100644
+--- a/src/server/javascript.ts
++++ b/src/server/javascript.ts
+@@ -55,6 +55,35 @@ export interface ExecutionContextDelegate {
+   shouldPrependErrorPrefix(): boolean;
+ }
+ 
++// rebrowser-patches: V8 names stack frames after the class binding, so a page calling `new Error().stack` from
++// inside an evaluate() sees "UtilityScript.evaluate". Rename the binding to a short name picked at random once per
++// process, and shift the script down by a random number of lines, so the frames carry no fixed name or position that
++// would identify the patch. REBROWSER_PATCHES_SOURCE_URL=0 keeps the original source.
++let rebrowserUtilityScriptName: string | undefined;
++const rebrowserUtilityScriptOffset = '\n'.repeat(Math.floor(Math.random() * 100));
++function utilityScriptSource(): string {
++  const source = rawUtilityScriptSource.source;
++  if (process.env['REBROWSER_PATCHES_SOURCE_URL'] === '0')
++    return source;
++  if (!rebrowserUtilityScriptName) {
++    const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
++    const pick = () => letters[Math.floor(Math.random() * letters.length)];
++    for (let i = 0; i < 1000 && !rebrowserUtilityScriptName; i++) {
++      const name = pick() + (Math.random() < 0.5 ? '' : pick());
++      // skip keywords and any identifier the script already uses
++      if (['do', 'if', 'in'].includes(name) || new RegExp(`(^|[^\\w$.])${name}(?![\\w$])`).test(source))
++        continue;
++      rebrowserUtilityScriptName = name;
++    }
++  }
++  const name = rebrowserUtilityScriptName;
++  const renamed = source
++      .replace('var UtilityScript = class {', () => `var ${name} = class {`)
++      .replace('UtilityScript: () => UtilityScript', () => `UtilityScript: () => ${name}`);
++  // if upstream changes the generated shape, keep it working rather than half-renamed
++  return name && renamed.includes(`var ${name} = class {`) && renamed.includes(`UtilityScript: () => ${name}`) ? rebrowserUtilityScriptOffset + renamed : source;
++}
++
+ export class ExecutionContext extends SdkObject {
+   readonly delegate: ExecutionContextDelegate;
+   private _utilityScriptPromise: Promise<JSHandle> | undefined;
+@@ -110,7 +139,7 @@ export class ExecutionContext extends SdkObject {
+       (() => {
+         ${globalsSnapshot}
+         const module = {};
+-        ${rawUtilityScriptSource.source}
++        ${utilityScriptSource()}
+         return new (module.exports.UtilityScript())(globalThis, ${isUnderTest()});
+       })();`;
+       this._utilityScriptPromise = this.raceAgainstContextDestroyed(this.delegate.rawEvaluateHandle(this, source))
+diff --git a/src/server/page.ts b/src/server/page.ts
+index 0154e39..98a2aff 100644
+--- a/src/server/page.ts
++++ b/src/server/page.ts
+@@ -1017,6 +1017,9 @@ export class Worker extends SdkObject<WorkerEventMap> {
+   existingExecutionContext: js.ExecutionContext | null = null;
+   readonly openScope = new LongStandingScope();
+   _closeReason: string | undefined;
++  // rebrowser-patches: set for Chromium workers, used to create the context on demand
++  _rebrowserTargetId: string | undefined;
++  _rebrowserSession: any;
+ 
+   constructor(parent: SdkObject, url: string) {
+     super(parent, 'worker');
+@@ -1052,6 +1055,17 @@ export class Worker extends SdkObject<WorkerEventMap> {
+     this.openScope.close(error ?? new TargetClosedError(this.closeReason()));
+   }
+ 
++  // rebrowser-patches: there are no Runtime events, so create the context on demand
++  async getExecutionContext(): Promise<js.ExecutionContext> {
++    if (process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] !== '0' && !this.existingExecutionContext && this._rebrowserSession) {
++      await this._rebrowserSession.__re__emitExecutionContext({
++        world: 'main',
++        targetId: this._rebrowserTargetId,
++      });
++    }
++    return this._executionContextPromise;
++  }
++
+   async evaluateExpression(progress: Progress, expression: string, isFunction: boolean | undefined, arg: any): Promise<any> {
+     return progress.race(js.evaluateExpression(await this._executionContext(progress), expression, { returnByValue: true, isFunction }, arg));
+   }
+@@ -1062,10 +1076,37 @@ export class Worker extends SdkObject<WorkerEventMap> {
+ 
+   private async _executionContext(progress: Progress): Promise<js.ExecutionContext> {
+     // The worker may close before its execution context is ready.
+-    return await progress.race(this.openScope.race(this._executionContextPromise));
++    return await progress.race(this.openScope.race(this.getExecutionContext()));
+   }
+ }
+ 
++// rebrowser-patches: without Runtime.enable, Chrome drops CDP bindings when the page navigates (crbug.com/382473087).
++// They are added again when the navigation commits, so a call made before that waits for the binding instead of
++// throwing. The page never sees anything but the native binding. REBROWSER_PATCHES_RUNTIME_FIX_MODE=0 keeps the
++// original source.
++function bindingsControllerSource(): string {
++  const source = rawBindingsControllerSource.source;
++  if (process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] === '0')
++    return source;
++  const call = '    this._global[this._globalBindingName](JSON.stringify(payload));\n';
++  const retry = [
++    '    const json = JSON.stringify(payload);',
++    '    const send = (tries) => {',
++    '      const binding = this._global[this._globalBindingName];',
++    '      if (typeof binding === "function")',
++    '        binding(json);',
++    '      else if (tries < 500)',
++    '        setTimeout(() => send(tries + 1), 10);',
++    '      else',
++    '        data.callbacks.get(seq)?.reject(new Error(`binding "${bindingName}" is not available`));',
++    '    };',
++    '    send(0);',
++    '',
++  ].join('\n');
++  // if upstream changes the generated shape, keep the original rather than half-patched code
++  return source.split(call).length === 2 ? source.replace(call, () => retry) : source;
++}
++
+ export class PageBinding extends DisposableObject {
+   static kBindingName = '__playwright__binding__';
+ 
+@@ -1073,7 +1114,7 @@ export class PageBinding extends DisposableObject {
+     return new InitScript(browserContext, `
+       (() => {
+         const module = {};
+-        ${rawBindingsControllerSource.source}
++        ${bindingsControllerSource()}
+         const property = '${kBindingsControllerProperty}';
+         if (!globalThis[property])
+           globalThis[property] = new (module.exports.BindingsController())(globalThis, '${PageBinding.kBindingName}');
+@@ -1096,6 +1137,10 @@ export class PageBinding extends DisposableObject {
+   }
+ 
+   static async dispatch(page: Page, payload: string, context: dom.FrameExecutionContext) {
++    if (process.env['REBROWSER_PATCHES_RUNTIME_FIX_MODE'] !== '0' && !payload.includes('{')) {
++      // ignore as it's not a JSON but a string from addBinding method
++      return
++    }
+     const { name, seq, serializedArgs } = JSON.parse(payload) as BindingPayload;
+     try {
+       assert(context.world);
