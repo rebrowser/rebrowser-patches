@@ -64,7 +64,7 @@ The patch reads the frame's `document` in an isolated world, resolves that node 
 
 🟢 Pros: The ultimate approach that keeps access to the main world and works with web workers and iframes. You don't need to change any of your existing codebase.
 
-🔴 Cons: None are discovered so far.
+🔴 Cons: Code you pass to `evaluate()` and similar methods runs in the page's own world, so a page can notice what that code touches. See [What a page can still notice](#what-a-page-can-still-notice).
 
 #### 2. Create a new isolated context via `Page.createIsolatedWorld` and save its ID.
 🟢 Pros: All your code will be executed in a separate isolated world, preventing page scripts from detecting your changes via MutationObserver and other techniques.
@@ -79,6 +79,8 @@ This triggers `Runtime.executionContextCreated` events, allowing us to catch the
 🔴 Cons: There's a slight chance that during this short timeframe, the page will call code that leads to the leak. The risk is low, as detection code is usually called during specific actions like CAPTCHA pages or login/registration forms, typically right after the page loads. Your business logic is usually called a bit later.
 
 > 🎉 Our tests show that all these approaches are currently undetectable by Cloudflare or DataDome.
+
+Without `Runtime.Enable`, Chrome also has no reliable way to report calls of functions added with `page.exposeFunction()`. The patches send these calls as console messages through Chrome's `Console` domain, which only passes the text on: unlike `Runtime.Enable`, it doesn't look into the objects that a page logs. The messages don't reach your `console` event handlers, but other DevTools clients of the same page can see them, and so does the console of an open DevTools window.
 
 Note: you can change settings for this patch on the fly using an environment variable. This allows you to easily switch between patched and non-patched versions based on your business logic.
 
@@ -108,6 +110,24 @@ REBROWSER_PATCHES_SOURCE_URL=https://example.com/js/app.js
 # use 0 to completely disable this patch (Puppeteer and Playwright)
 REBROWSER_PATCHES_SOURCE_URL=0
 ```
+
+### Leave no traces in the page
+While they work, both libraries leave small marks in the page that its scripts can find without `Runtime.Enable`. The patches remove them:
+- **Fixed names.** Playwright's globals and events (`__pwClock`, `__playwright__binding__`, `__playwright_mark_target__` and others) get random names, new ones for each process. Puppeteer's `__ariaQuerySelector` helpers stay in its own world, and the global behind `page.exposeFunction()` gets a random name too. Playwright marks the elements it works with only while a trace with snapshots is recorded.
+- **Exposed functions.** A page could print the source of a function added with `page.exposeFunction()` and read the library's code there. Now it looks like a native function.
+- **Fake user activity.** Reading a title or a text was enough to make `navigator.userActivation` report that somebody had clicked or typed. Now only your own code (`evaluate()`, `waitForFunction()`, `addScriptTag()`) and actions that change or focus a field do that. File choosers and popups opened from there work as before.
+- **Reads in the page's world.** `page.content()` in Puppeteer, and `allTextContents()`, `allInnerTexts()` and the previews of element handles in Playwright, went through functions that a page can replace. They now run in the library's own world.
+- **Local file names.** `addScriptTag({ path })`, `addStyleTag({ path })` and `addInitScript({ path })` told the page the path of the file on your disk. `REBROWSER_PATCHES_SOURCE_URL=0` brings that back for debugging.
+- **Screenshots.** To hide the text cursor, Playwright wrote into the `style` attribute of every input. The cursor is still hidden by default, but the page isn't changed. Only if a rule of the page wins, for example in a shadow root, the focused field gets a `style` attribute for the moment of the capture.
+
+All of it is on by default. Except for the file names, `REBROWSER_PATCHES_RUNTIME_FIX_MODE=0` turns it off together with the `Runtime.Enable` fix.
+
+#### What a page can still notice
+- **Your own code.** `page.evaluate()`, `$eval()` and `waitForFunction()` run in the page's world by default and count as user activity, as in the original libraries. To read something, prefer locators, `page.title()` and `page.content()`, or use `alwaysIsolated`. Web workers have only one world, so code in a worker always runs next to the page's.
+- **No back/forward cache.** Going back loads the page again instead of restoring it. Without this switch, `goBack()` and `goForward()` time out, in the original libraries as well.
+- **Always active.** Timers aren't slowed down in background tabs, and Playwright's pages always report that they have focus.
+- **Built-in AI features.** `LanguageDetector` and similar APIs report something else than in a normal Chrome because `OptimizationHints` is disabled. Enabling it makes Chrome download about 40 MB for every new profile.
+- **Optional Playwright features.** Traces with snapshots, `page.clock` and `routeWebSocket()` change the page by design. Use them for debugging and tests only.
 
 ### Hide `navigator.webdriver`
 Chrome launched by Puppeteer or Playwright reports `navigator.webdriver = true` &mdash; an obvious automation flag that many anti-bot systems check. This patch adds `--disable-blink-features=AutomationControlled` to the default launch arguments so `navigator.webdriver` stays `false`. Any `--disable-blink-features=...` you pass yourself is merged in, not overwritten.
@@ -192,7 +212,7 @@ Playwright patches include:
 
 Important: `page.pause()` method doesn't work with the enabled fix, it needs more investigation. You can just disable the fix completely while debugging using `REBROWSER_PATCHES_RUNTIME_FIX_MODE=0` env variable.
 
-The patches target Chromium. On Firefox and WebKit the Chromium-specific context handling is skipped, so one install can drive all three browsers (before 1.64.1 it crashed with `_sessions is undefined`). Only small shared changes, such as the renamed `UtilityScript` helper, apply there too.
+The patches target Chromium. On Firefox and WebKit the Chromium-specific context handling is skipped, so one install can drive all three browsers (before 1.64.1 it crashed with `_sessions is undefined`). Only shared changes, such as the random names, apply there too.
 
 ✅ Latest fully tested version: 1.66.1 (released 2026-12-17), drop-in packages `1.66.1` (Python: `1.66.1`)
 
@@ -222,7 +242,7 @@ We're currently developing more patches to improve web automation transparency, 
 ## The fix doesn't help, I'm still getting blocked 🤯
 ⚠️ It's important to know that this fix alone won't make your browser bulletproof and undetectable. You need to address **many other aspects** such as proxies, proper user-agent and fingerprints (canvas, WebGL), and more.
 
-What the patches cover: the `Runtime.enable` leak, library names in stack traces and world names, `navigator.webdriver` and the automation infobar. What they don't touch: the `HeadlessChrome` token in the headless user agent, fingerprints (canvas, WebGL, fonts, screen), your IP reputation and how your script behaves (timing, mouse movement). CAPTCHA and bot-management products such as Cloudflare Turnstile, hCaptcha or Google search score all of these, so the patches alone won't get you past them.
+What the patches cover: the `Runtime.enable` leak, library names in stack traces and world names, traces the libraries leave in the page, `navigator.webdriver` and the automation infobar. What they don't touch: the `HeadlessChrome` token in the headless user agent, fingerprints (canvas, WebGL, fonts, screen), your IP reputation and how your script behaves (timing, mouse movement). CAPTCHA and bot-management products such as Cloudflare Turnstile, hCaptcha or Google search score all of these, so the patches alone won't get you past them.
 
 Always keep in mind: the less you manipulate browser internals via JS injections, the better. There are ways to detect that internal objects such as console, navigator, and others were affected by Proxy objects or Object.defineProperty. It's tricky, but it's always a cat-and-mouse game.
 

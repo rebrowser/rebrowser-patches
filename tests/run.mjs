@@ -47,6 +47,7 @@ const SUITE_MODULES = {
   scenarios: './suites/scenarios.mjs',
   webdriver: './suites/webdriver.mjs',
   leaks: './suites/leaks.mjs',
+  traces: './suites/traces.mjs',
   smoke: './suites/smoke.mjs',
   python: './suites/python.mjs',
   nonchromium: './suites/nonchromium.mjs',

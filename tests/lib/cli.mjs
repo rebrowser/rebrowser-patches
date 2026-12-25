@@ -3,7 +3,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
 
-export const ALL_SUITES = ['detection', 'scenarios', 'webdriver', 'leaks', 'smoke', 'python', 'nonchromium']
+export const ALL_SUITES = ['detection', 'scenarios', 'webdriver', 'leaks', 'traces', 'smoke', 'python', 'nonchromium']
 
 export const HELP = `rebrowser-patches test harness
 
@@ -27,7 +27,7 @@ options:
   --chrome <path>     Chrome binary to use. Default: linux-x64 Chrome for Testing stable (npx @puppeteer/browsers),
                       linux-arm64 the official Google arm64 .deb extracted with dpkg-deb -x. Cached under <work>/browsers.
   --suites <list>     comma separated subset of: ${ALL_SUITES.join(', ')}
-                      (default: detection,scenarios,webdriver,leaks,smoke, plus python when --py-wheel is given;
+                      (default: detection,scenarios,webdriver,leaks,traces,smoke, plus python when --py-wheel is given;
                       nonchromium is opt-in and needs Playwright's firefox + webkit installed)
   --reps <n>          repetitions of every detection run (default 1)
   --keep              keep the throwaway project and temp dirs (debugging)

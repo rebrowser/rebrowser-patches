@@ -21,6 +21,97 @@ index 1313b36..0d9c3b0 100644
  # 🎭 [Playwright](https://playwright.dev) for Python [![PyPI](https://badge.fury.io/py/playwright.svg)](https://pypi.python.org/pypi/playwright/) [![Join Discord](https://img.shields.io/badge/join-discord-infomational)](https://aka.ms/playwright/discord)
  
  Playwright is a Python library to automate [Chromium](https://www.chromium.org/Home), [Firefox](https://www.mozilla.org/en-US/firefox/new/) and [WebKit](https://webkit.org/) browsers with a single API. Playwright delivers automation that is **ever-green**, **capable**, **reliable** and **fast**. [See how Playwright is better](https://playwright.dev/python).
+diff --git a/playwright/_impl/client_helper.py b/playwright/_impl/client_helper.py
+index 1532d10..42fb2a0 100644
+--- a/playwright/_impl/client_helper.py
++++ b/playwright/_impl/client_helper.py
+@@ -20,6 +20,7 @@ not ported: the Python API takes JavaScript source only.
+ """
+ 
+ import asyncio
++import os
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Union
+ 
+@@ -70,4 +71,8 @@ async def _read_file(path: Union[str, Path]) -> str:
+ 
+ 
+ def add_source_url_to_script(source: str, path: Union[str, Path]) -> str:
++    # rebrowser-patches: the page can read this comment, and it names a local file.
++    # REBROWSER_PATCHES_SOURCE_URL=0 keeps it.
++    if os.environ.get("REBROWSER_PATCHES_SOURCE_URL") != "0":
++        return source
+     return f"{source}\n//# sourceURL={str(path).replace(chr(10), '')}"
+diff --git a/playwright/_impl/frame.py b/playwright/_impl/frame.py
+index 6ff9e91..da2df91 100644
+--- a/playwright/_impl/frame.py
++++ b/playwright/_impl/frame.py
+@@ -29,6 +29,7 @@ expect_navigation(), a context manager around wait_for_navigation().
+ """
+ 
+ import asyncio
++import os
+ from pathlib import Path
+ from typing import (
+     TYPE_CHECKING,
+@@ -464,6 +465,22 @@ class Frame(ChannelOwner):
+         )
+         return parse_result(result["value"])
+ 
++    async def _rebrowser_read_all(self, selector: str, expression: str) -> Any:
++        # rebrowser-patches: eval_on_selector_all() for functions that only read the DOM. The
++        # argument, which no value of a caller turns into, tells the server not to run them in
++        # the page's world.
++        result = await self._channel.evalOnSelectorAll(
++            selector=selector,
++            expression=expression,
++            isFunction=None,
++            arg={
++                "value": {"v": "undefined", "s": "rebrowser-patches:read"},
++                "handles": [],
++            },
++            timeout=NO_TIMEOUT,
++        )
++        return parse_result(result["value"])
++
+     async def query_selector_all(self, selector: str) -> List[ElementHandle]:
+         result = await self._channel.querySelectorAll(
+             selector=selector, timeout=NO_TIMEOUT
+@@ -545,7 +562,9 @@ class Frame(ChannelOwner):
+         # Python: the options are parameters, so `copy` is the content.
+         if path:
+             content = (await _read_file(path)).decode("utf-8", "replace")
+-            content += "/*# sourceURL=" + str(path).replace("\n", "") + "*/"
++            # rebrowser-patches: the page can read this, see add_source_url_to_script()
++            if os.environ.get("REBROWSER_PATCHES_SOURCE_URL") == "0":
++                content += "/*# sourceURL=" + str(path).replace("\n", "") + "*/"
+         return ElementHandle.from_(
+             (
+                 await self._channel.addStyleTag(
+diff --git a/playwright/_impl/locator.py b/playwright/_impl/locator.py
+index a7addc4..b984b4a 100644
+--- a/playwright/_impl/locator.py
++++ b/playwright/_impl/locator.py
+@@ -940,15 +940,13 @@ class Locator:
+         return [self.nth(i) for i in range(await self.count())]
+ 
+     async def all_inner_texts(self) -> List[str]:
+-        return await self._frame.eval_on_selector_all(
+-            self._selector, expression="ee => ee.map(e => e.innerText)", arg=None
++        return await self._frame._rebrowser_read_all(
++            self._selector, "ee => ee.map(e => e.innerText)"
+         )
+ 
+     async def all_text_contents(self) -> List[str]:
+-        return await self._frame.eval_on_selector_all(
+-            self._selector,
+-            expression="ee => ee.map(e => e.textContent || '')",
+-            arg=None,
++        return await self._frame._rebrowser_read_all(
++            self._selector, "ee => ee.map(e => e.textContent || '')"
+         )
+ 
+     async def wait_for(
 diff --git a/pyproject.toml b/pyproject.toml
 index e638b30..4288406 100644
 --- a/pyproject.toml

@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>exposed-frames</title></head>
+<body><p id="out">waiting</p>
+<script>
+// Every document calls the exposed function right away, with its own id. With ?top there are three child frames, two of
+// them cross-site.
+const out = document.getElementById('out')
+const id = out.dataset.id = Math.random().toString(36).slice(2)
+if (location.search === '?top') {
+  for (const origin of ['http://127.0.0.1:{{PORT_A}}', 'http://localhost:{{PORT_B}}', 'http://localhost:{{PORT_B}}']) document.write(`<iframe src="${origin}/exposed-frames.html"></iframe>`)
+}
+// With ?leave there is one child, and it calls the function only when it is told to, and may leave at once.
+if (location.search === '?leave') {
+  document.write('<iframe src="/exposed-frames.html?child"></iframe>')
+} else if (location.search === '?child') {
+  addEventListener('message', ({ data }) => {
+    window.nodeSeen(data)
+    if (data === 'redirect') location.replace('/frame.html')
+    if (data === 'remove') frameElement.remove()
+    if (data === 'close') close()
+  })
+// With ?close it calls the function when it has loaded, and closes, with ?redirect right away, and leaves.
+} else if (location.search === '?close') {
+  addEventListener('load', () => { window.nodeSeen('load'); close() })
+} else if (location.search === '?redirect') {
+  window.nodeSeen('redirect')
+  location.replace('/frame.html')
+// With ?order it calls two functions in turn.
+} else if (location.search === '?order') {
+  for (let i = 1; i < 6; i++) (i % 2 ? nodeOdd : nodeEven)(i)
+} else if (window.nodeSeen) {
+  window.nodeSeen(id).then(v => { out.textContent = v })
+} else {
+  out.textContent = 'not exposed'
+}
+</script></body></html>
