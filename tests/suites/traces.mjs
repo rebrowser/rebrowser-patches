@@ -57,7 +57,12 @@ export async function run(ctx) {
   const plainRun = await runPlain(ctx, 'traces plain', 'traces.html', 'wait=1500')
   s.gate('plain-chrome-reports', plainRun.ok, plainRun.ok ? 'plain Chrome reported' : plainRun.error, { broken: true })
   if (!plainRun.ok) return s.finish()
-  const plain = plainRun.report
+  // Chrome for Testing and Chromium try out features by default, and Playwright's launch switch turns that off, so some
+  // globals differ. Google Chrome has the same ones either way.
+  const untried = await runPlain(ctx, 'traces plain, no trials', 'traces.html', 'wait=1500', ['--disable-field-trial-config'])
+  s.gate('plain-chrome-without-trials-reports', untried.ok, untried.ok ? 'plain Chrome without field trials reported' : untried.error, { broken: true })
+  if (!untried.ok) return s.finish()
+  const plain = { names: [...plainRun.report.names, ...untried.report.names] }
   const rows = []
   for (const fam of [ctx.project.pptr, ctx.project.pw]) {
     if (!fam) continue

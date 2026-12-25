@@ -13,11 +13,11 @@ function profileDir(ctx) {
 }
 
 /** Plain Chrome, no CDP at all: the baseline a clean automation must be indistinguishable from. */
-export async function runPlain(ctx, tag, page = 'poc2.html', query = '') {
+export async function runPlain(ctx, tag, page = 'poc2.html', query = '', args = []) {
   const t0 = Date.now()
   const profile = profileDir(ctx)
   const url = ctx.server.url(page, 'tag=' + encodeURIComponent(tag) + (query && '&' + query))
-  const p = start(ctx.chrome.path, [`--user-data-dir=${profile}`, ...CHROME_BASE, url], { display: true, tmp: ctx.tmp })
+  const p = start(ctx.chrome.path, [`--user-data-dir=${profile}`, ...CHROME_BASE, ...args, url], { display: true, tmp: ctx.tmp })
   try {
     const report = await ctx.server.waitForReport(tag, REPORT_WAIT_MS)
     return report ? { ok: true, report, ms: Date.now() - t0 } : { ok: false, error: 'no report from the probe page', ms: Date.now() - t0 }
