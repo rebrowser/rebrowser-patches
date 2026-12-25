@@ -16,6 +16,15 @@ export function findEntry(pkg, version) {
   );
 }
 
+/** The core target whose built tarball a python target embeds as its driver. */
+export function pythonDriver(py, targets = loadVersions().targets) {
+  const { package: pkg, version, commit } = py.driver;
+  const target = targets.find((t) => t.package === pkg && t.version === version);
+  if (!target) throw new Error(`python ${py.version}: its driver ${pkg}@${version} is not a target in release/versions.json`);
+  // DRIVER_VERSION names a playwright commit (since playwright-python 1.65) or an npm version (before)
+  return { target, coreVersion: target.publishVersion || target.version, pin: commit || version };
+}
+
 /** Core (npm) targets, optionally filtered by `pkg@version` selectors. */
 export function selectTargets(selectors = []) {
   const { targets, released } = loadVersions();

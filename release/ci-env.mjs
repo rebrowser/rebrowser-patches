@@ -7,9 +7,9 @@
 //   PW_UPSTREAM    upstream playwright-core version it is built from
 //   PY_VERSION     playwright-python version built as rebrowser-playwright (build-python.mjs argument)
 //   PY_UPSTREAM    same as PY_VERSION; the unpatched PyPI playwright used as a test control
-//   PY_DRIVER      playwright-core version embedded in the Python wheels
+//   PY_DRIVER      version of the built rebrowser-playwright-core embedded in the Python wheels
 // VERSION and UPSTREAM differ only for a re-release ("publishVersion" in versions.json).
-import { loadVersions } from './lib/versions.mjs';
+import { loadVersions, pythonDriver } from './lib/versions.mjs';
 
 const v = loadVersions();
 const published = (pkg) => {
@@ -29,6 +29,6 @@ const env = {
   PW_UPSTREAM: pw.version,
   PY_VERSION: py.version,
   PY_UPSTREAM: py.version,
-  PY_DRIVER: py.driver.version,
+  PY_DRIVER: pythonDriver(py).coreVersion,
 };
 for (const [k, val] of Object.entries(env)) process.stdout.write(`${k}=${val}\n`);

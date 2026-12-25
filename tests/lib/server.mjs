@@ -1,5 +1,6 @@
 // In-process fixture server on two sites: 127.0.0.1:<A> and localhost:<B>. They are different sites, so a
 // cross-site iframe becomes an out-of-process iframe (OOPIF). Both serve the same files and accept POST /report.
+// With ?slow the answer takes a while, with ?slow=1000 a second.
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -26,6 +27,7 @@ export async function startFixtureServer(fixturesDir) {
       req.on('end', () => { onReport(b); res.writeHead(204); res.end() })
       return
     }
+    const slow = /[?&]slow(?:=(\d+))?$/.exec(req.url)
     const name = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '')
     let file = null
     for (const root of roots) {
@@ -36,8 +38,10 @@ export async function startFixtureServer(fixturesDir) {
     const ext = path.extname(file)
     let body = fs.readFileSync(file)
     if (ext === '.html') body = Buffer.from(body.toString().replaceAll('{{PORT_A}}', ports.A).replaceAll('{{PORT_B}}', ports.B))
-    res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': 'no-store' })
-    res.end(body)
+    setTimeout(() => {
+      res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': 'no-store' })
+      res.end(body)
+    }, slow ? +(slow[1] || 150) : 0)
   }
 
   const servers = []

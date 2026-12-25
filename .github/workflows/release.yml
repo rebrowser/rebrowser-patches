@@ -67,7 +67,7 @@ jobs:
           dist="$REBROWSER_WORK_DIR/dist"
           wheel=$(ls "$REBROWSER_WORK_DIR"/dist-py/*manylinux*x86_64*.whl 2>/dev/null | head -1)
           [ -n "$wheel" ] || { echo "::error::no linux x86_64 wheel in $REBROWSER_WORK_DIR/dist-py"; exit 1; }
-          xvfb-run -a node tests/run.mjs --suites detection,scenarios,webdriver,leaks,smoke,python,nonchromium \
+          xvfb-run -a node tests/run.mjs --suites detection,scenarios,webdriver,leaks,traces,smoke,python,nonchromium \
             --pptr-core "$dist/rebrowser-puppeteer-core-$PPTR_VERSION.tgz" --pptr "$dist/rebrowser-puppeteer-$PPTR_VERSION.tgz" \
             --pw-core "$dist/rebrowser-playwright-core-$PW_VERSION.tgz" --pw "$dist/rebrowser-playwright-$PW_VERSION.tgz" \
             --py-wheel "$wheel" --pptr-upstream "$PPTR_UPSTREAM" --pw-upstream "$PW_UPSTREAM" --py-upstream "$PY_UPSTREAM" \

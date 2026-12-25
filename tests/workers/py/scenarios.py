@@ -52,6 +52,14 @@ def click_and_read(page):
     check(page.eval_on_selector("#title", "el => el.textContent"), "Hello Scen")
 
 
+def read_texts(page):
+    # the patched library reads the DOM itself, the original goes through what the page has replaced
+    page.goto(base + "main.html")
+    page.add_script_tag(content="Object.defineProperty(document.querySelector('#title'), 'innerText', { get: () => 'from the page' })")
+    check(page.locator("#title").all_inner_texts(), ["from the page" if module == "playwright" else "Hello Scen"], "all_inner_texts()")
+    check(page.locator("#title").all_text_contents(), ["Hello Scen"], "all_text_contents()")
+
+
 browser = None
 try:
     pw = api.sync_playwright().start()
@@ -62,7 +70,7 @@ except Exception as e:  # noqa: BLE001
     print(json.dumps({"module": module, "mode": os.environ.get("REBROWSER_PATCHES_RUNTIME_FIX_MODE", "default"), "launchError": str(e)[:300], "results": []}))
     sys.exit(2)
 
-for name, fn in (("evaluate-basic", evaluate_basic), ("setContent", set_content), ("click-and-read", click_and_read)):
+for name, fn in (("evaluate-basic", evaluate_basic), ("setContent", set_content), ("click-and-read", click_and_read), ("read-texts", read_texts)):
     page = context.new_page()
     scenario(name, fn, page)
     try:

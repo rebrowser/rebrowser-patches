@@ -1,4 +1,4 @@
-// Suite "scenarios": 22 functional regression cases per API family (evaluate across navigation, waitForFunction,
+// Suite "scenarios": functional regression cases per API family (evaluate across navigation, waitForFunction,
 // frames incl. an out-of-process iframe, workers, exposeFunction, init scripts, request events/interception, popups,
 // storageState, ...), taken from real issues. The page fixtures live in tests/fixtures/scen.
 //

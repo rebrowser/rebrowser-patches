@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>late</title><script src="/late.js"></script></head>
+<body><h2 id="fid">late</h2>
+<script>
+// the top document adds the same page as a same-origin and as a cross-site (out-of-process) child
+if (top === window) for (const [id, src] of [['same', '/late.html'], ['cross', 'http://localhost:{{PORT_B}}/late.html']]) {
+  const f = document.createElement('iframe')
+  f.id = id
+  f.src = src
+  document.body.appendChild(f)
+}
+</script></body></html>

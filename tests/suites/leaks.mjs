@@ -13,8 +13,9 @@
 //            The unpatched library is the reference (native binding, no marker).
 //
 //   globals: no global may appear on window (main frame and iframe, across a navigation) while the library evaluates,
-//            waits for selectors and reads the DOM. The patches' context lookup must leave nothing behind (the old
-//            binding handshake left native functions with random names). The unpatched library is the reference.
+//            waits for selectors, reads the DOM and evaluates in iframes that disappear at the same time. The patches'
+//            context lookup must leave nothing behind (the binding handshake used to leave native functions with random
+//            names). The unpatched library is the reference.
 //
 //   popup, history, partition: the default launch switches must not show to a page. Upstream passes
 //            --disable-popup-blocking (a page opens popups without a click), --disable-ipc-flooding-protection (300
