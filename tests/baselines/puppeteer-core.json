@@ -1,7 +1,7 @@
 {
   "package": "puppeteer-core",
   "about": "Expected results of tests/workers/scenarios.mjs for the PATCHED rebrowser-puppeteer-core. Unpatched upstream must pass every scenario (else the run is reported as broken). A scenario listed in allowFail may fail; any other failure is a new regression and fails the run. Add an entry only with a reason and an issue link; never to hide a regression.",
-  "evidence": "Measured 2026-10-17 on Chrome 155.0.8059.84 with the fixes for #59/#86/#100/#116/#129/#69: rebrowser-puppeteer-core 25.14.0 default 29/29, alwaysIsolated 24/29 (only the by-design entries below). The published 25.14.0 (v1.1.0) failed waitForFunction/waitForSelector across navigation, page-reassigns-self, page-scuttles-self and exposeFunction in default mode, and iframe-same-origin/iframe-srcdoc in alwaysIsolated. Unpatched puppeteer-core 25.14.0 passed 29/29.",
+  "evidence": "Measured 2026-12-25 on Chrome 159.0.8154.112: rebrowser-puppeteer-core 26.3.0 default 54/54, alwaysIsolated 37/54 (only the by-design entries below), REBROWSER_PATCHES_RUNTIME_FIX_MODE=0 and unpatched puppeteer-core 26.3.0 54/54. Before the fixes of 1.2.0, functions exposed in untouched child frames got no answer and a first waitForFunction() in a frame started two pollers. What runs in a new frame got an answer from its empty document, or an error, instead of waiting for its page.",
   "scenarios": [
     "evaluate-basic",
     "evaluate-main-world-global",
@@ -31,7 +31,32 @@
     "page-scuttles-self",
     "iframe-churn-long-evaluate",
     "exposeFunction-called-on-load",
-    "exposeFunction-after-reload"
+    "exposeFunction-after-reload",
+    "exposeFunction-removed-from-window",
+    "iframe-nested-in-oopif",
+    "exposeFunction-in-child-frames",
+    "exposeFunction-on-loaded-page",
+    "waitForFunction-first-in-frames",
+    "waitForFunction-predicate-calls",
+    "user-activation-for-actions",
+    "exposeFunction-removed-in-child-frames",
+    "aria-query-without-isolation",
+    "exposeFunction-answers-own-document",
+    "waitForFunction-during-navigation",
+    "eval-on-all-in-page-world",
+    "coverage-resets-on-navigation",
+    "exposeFunction-while-frames-load",
+    "exposeFunction-then-leave",
+    "exposeFunction-after-frame-comes-back",
+    "first-call-in-cross-site-frame",
+    "evaluate-stays-in-its-document",
+    "evaluate-in-new-frame",
+    "exposeFunction-call-order",
+    "exposeFunction-then-close",
+    "exposeFunction-with-taken-names",
+    "evaluate-in-frames-of-open-page",
+    "exposeFunction-in-two-connections",
+    "exposeFunction-next-to-other-functions"
   ],
   "modes": {
     "default": {
@@ -55,6 +80,11 @@
           "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it since #69 was fixed"
         },
         {
+          "scenario": "exposeFunction-removed-from-window",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it since #69 was fixed"
+        },
+        {
           "scenario": "evaluate-main-world-global",
           "issue": "by design",
           "reason": "alwaysIsolated runs every evaluate() in an isolated world, so page JS globals (window.pageVar) are invisible; documented mode semantics"
@@ -63,6 +93,61 @@
           "scenario": "worker-evaluate",
           "issue": "by design",
           "reason": "alwaysIsolated rejects web workers: '[rebrowser-patches] web workers are not supported in alwaysIsolated mode'"
+        },
+        {
+          "scenario": "exposeFunction-in-child-frames",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "exposeFunction-on-loaded-page",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "exposeFunction-removed-in-child-frames",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "exposeFunction-answers-own-document",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "eval-on-all-in-page-world",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs every evaluate() in an isolated world, so the page's own getters are invisible; documented mode semantics"
+        },
+        {
+          "scenario": "exposeFunction-while-frames-load",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "exposeFunction-after-frame-comes-back",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "exposeFunction-call-order",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "exposeFunction-in-two-connections",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "exposeFunction-with-taken-names",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
+        },
+        {
+          "scenario": "exposeFunction-next-to-other-functions",
+          "issue": "by design",
+          "reason": "alwaysIsolated runs everything in an isolated world and never acquires the page main world, where the exposed function lives; documented mode semantics. Default mode supports it"
         }
       ]
     }

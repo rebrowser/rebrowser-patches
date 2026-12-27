@@ -6,7 +6,8 @@
 //                document is still parsing (must be missing or native, never a JS stand-in) and the source of the
 //                page-visible functions (must not name rebrowser-patches)
 //   globals:     every global that appears on window (main frame and a same-origin iframe, across a navigation)
-//                while the library evaluates, waits for selectors and reads the DOM
+//                while the library evaluates, waits for selectors, reads the DOM and evaluates in iframes that
+//                disappear at the same time
 //   flags:       what the default launch switches show to a page (leak-flags.html measures it on load, before any
 //                evaluate, since evaluate grants user activation): popups without a click, history updates past 200,
 //                unpartitioned third-party storage
@@ -57,6 +58,26 @@ try {
     await sleep(300)
     for (const f of [page3, child].filter(Boolean)) for (const k of JSON.parse(await f.$eval('#__detector', el => el.value) || '[]')) globals.add(k)
   }
+  // the same detector page, with iframes that disappear while the library is evaluating in them
+  await page3.goto(url.replace(/[^/]*$/, 'leak-globals.html') + '?churn', { waitUntil: 'load', timeout: 30000 })
+  await page3.evaluate(() => {
+    const timer = setInterval(() => {
+      const f = document.createElement('iframe')
+      f.src = '/leak-frame.html?churn'
+      document.body.appendChild(f)
+      setTimeout(() => f.remove(), 10 + Math.random() * 40)
+    }, 15)
+    setTimeout(() => clearInterval(timer), 3500)
+  })
+  let churned = 0
+  for (const end = Date.now() + 3500; Date.now() < end; await sleep(1)) {
+    const frames = page3.frames().filter(f => f.url().endsWith('?churn') && f !== page3.mainFrame())
+    churned += frames.length
+    await Promise.all(frames.map(f => f.evaluate(() => 1).catch(() => {})))
+  }
+  if (!churned) throw new Error('no evaluate ran in a disappearing iframe')
+  await sleep(300)
+  for (const k of JSON.parse(await page3.$eval('#__detector', el => el.value) || '[]')) globals.add(k)
   // a fourth page measures the launch switches itself on load
   const page4 = family === 'pptr' ? await browser.newPage() : await (await browser.newContext({ viewport: null })).newPage()
   await page4.goto(url.replace(/[^/]*$/, 'leak-flags.html'), { waitUntil: 'load', timeout: 30000 })

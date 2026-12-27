@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { treeOf } from '../lib/gittree.mjs';
 import { ORIG_TAR, SRC_TAR, UPSTREAM_TOOLING, writeSourceTars } from '../lib/pysource.mjs';
+import { loadVersions, pythonDriver } from '../lib/versions.mjs';
 import { planUploads, readRecord } from '../lib/wheel.mjs';
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rbp-test-'));
@@ -82,4 +83,19 @@ test('writeSourceTars: tracked + untracked files, not ignored ones or egg-info; 
   assert.equal(fs.readFileSync(path.join(ex, 'setup.py'), 'utf8'), 'patched');
   assert.ok(fs.statSync(path.join(ex, 'setup.py')).mode & 0o100, 'keeps the exec bit');
   assert.deepEqual(fs.readdirSync(out).sort(), [ORIG_TAR, SRC_TAR]);
+});
+
+test('pythonDriver: the built core version and the DRIVER_VERSION a python target expects', () => {
+  const targets = [
+    { package: 'playwright-core', version: '1.66.1', publishVersion: '1.66.100' },
+    { package: 'playwright-core', version: '1.64.0-beta-1' },
+  ];
+  const driver = (d) => ({ version: '1.66.1', driver: { package: 'playwright-core', ...d } });
+  assert.deepEqual(pythonDriver(driver({ version: '1.66.1', commit: 'abc' }), targets), { target: targets[0], coreVersion: '1.66.100', pin: 'abc' });
+  assert.deepEqual(pythonDriver(driver({ version: '1.64.0-beta-1' }), targets), { target: targets[1], coreVersion: '1.64.0-beta-1', pin: '1.64.0-beta-1' });
+  assert.throws(() => pythonDriver(driver({ version: '1.65.0' }), targets), /playwright-core@1\.65\.0 is not a target/);
+});
+
+test('versions.json: every python target embeds a core that is a target', () => {
+  for (const py of loadVersions().python) assert.ok(pythonDriver(py).coreVersion);
 });

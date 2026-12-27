@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>activation</title></head>
+<body><select><option>a</option><option>b</option></select><input id="text"><input id="date" type="date"><input id="file" type="file">
+<script>
+// records in <html data-*> whether the page has user activation while its handlers run
+for (const type of ['change', 'focus', 'input']) {
+  addEventListener(type, e => { if (e.target.matches?.('select, input')) document.documentElement.dataset[type] ??= navigator.userActivation.isActive }, true)
+}
+</script></body></html>

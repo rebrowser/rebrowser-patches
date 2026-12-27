@@ -59,9 +59,9 @@ jobs:
           dist="$REBROWSER_WORK_DIR/dist"
           wheel=$(ls "$REBROWSER_WORK_DIR"/dist-py/*manylinux*x86_64*.whl 2>/dev/null | head -1)
           [ -n "$wheel" ] || { echo "::error::no linux x86_64 wheel in $REBROWSER_WORK_DIR/dist-py"; exit 1; }
-          # all seven suites are listed explicitly, so a missing input fails the run instead of skipping a suite
+          # all suites are listed explicitly, so a missing input fails the run instead of skipping a suite
           xvfb-run -a node tests/run.mjs \
-            --suites detection,scenarios,webdriver,leaks,smoke,python,nonchromium \
+            --suites detection,scenarios,webdriver,leaks,traces,smoke,python,nonchromium \
             --pptr-core "$dist/rebrowser-puppeteer-core-$PPTR_VERSION.tgz" \
             --pptr "$dist/rebrowser-puppeteer-$PPTR_VERSION.tgz" \
             --pw-core "$dist/rebrowser-playwright-core-$PW_VERSION.tgz" \

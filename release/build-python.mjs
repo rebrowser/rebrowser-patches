@@ -7,21 +7,23 @@ import path from 'node:path';
 import { main, parse } from './lib/cli.mjs';
 import { capture, log, run, step } from './lib/exec.mjs';
 import { integrityOfFile, sha256OfFile } from './lib/integrity.mjs';
+import { getVersionMeta } from './lib/npm.mjs';
 import { defaultOutDir, ensureDir, exists, freshDir, repoPath, rmrf, workPath } from './lib/paths.mjs';
 import { writeSourceTars } from './lib/pysource.mjs';
-import { loadVersions } from './lib/versions.mjs';
+import { loadVersions, pythonDriver } from './lib/versions.mjs';
 
 const usage = `Usage: node release/build-python.mjs <pyVersion> --driver-tgz <rebrowser-playwright-core-X.tgz> [--out <dir>] [--smoke]
 
 Builds every wheel in playwright-python's setup.py 'base_wheel_bundles' for release/versions.json's
 python target <pyVersion> (e.g. 1.64.0):
   1. fresh clone of the tag into <work>/py/playwright-python-<pyVersion>
+     (its DRIVER_VERSION must be the driver commit or version pinned in versions.json)
   2. git apply patches/playwright-python/<pyVersion>/build.patch (setup.py / pyproject / build_driver.py / README)
   3. copy playwright/ -> rebrowser_playwright/ rewriting imports (same rules as the old fork) and
      write rebrowser_playwright/_repo_version.py
   4. one 'python -m build --wheel' per wheel, with REBROWSER_DRIVER_TGZ=<--driver-tgz>
   5. assert the exact wheel set, and per wheel: driver/package/lib/coreBundle.js is byte-identical to
-     the tarball's, driver package.json version == DRIVER_VERSION, renamed package, metadata
+     the tarball's, driver package.json version == the tarball's, renamed package, metadata
 Wheels, python-manifest.json and the source the wheels were built from (python-src.tar: the prepared tree;
 python-orig.tar: the upstream tag) go to --out (default <work>/dist). The build venv lives in <work>/py/venv-build.
 If the python target has a "publishVersion" (re-release of the same upstream tag, X.Y.100+n), the wheels are
@@ -60,7 +62,7 @@ function prepareSources(clone) {
   const from = path.join(clone, 'playwright');
   const to = path.join(clone, 'rebrowser_playwright');
   rmrf(to);
-  fs.cpSync(from, to, { recursive: true, filter: (src) => path.basename(src) !== '__pycache__' });
+  fs.cpSync(from, to, { recursive: true, filter: (src) => !['__pycache__', 'AGENTS.md'].includes(path.basename(src)) });
   let changed = 0;
   for (const file of walk(to)) {
     if (!file.endsWith('.py')) continue;
@@ -112,9 +114,15 @@ main(async () => {
     await run('git', ['clone', '-q', '--depth', '1', '--branch', entry.ref, `https://github.com/${entry.repo}.git`, clone], { logFile, echo: false });
   });
 
-  const driverVersion = fs.readFileSync(path.join(clone, 'DRIVER_VERSION'), 'utf8').trim();
-  if (driverVersion !== entry.driver.version) {
-    throw new Error(`${entry.repo}@${entry.ref} pins DRIVER_VERSION ${driverVersion}, release/versions.json expects ${entry.driver.version}`);
+  const { pin, coreVersion: driverVersion } = pythonDriver(entry);
+  const upstreamPin = fs.readFileSync(path.join(clone, 'DRIVER_VERSION'), 'utf8').trim();
+  if (upstreamPin !== pin) {
+    throw new Error(`${entry.repo}@${entry.ref} pins DRIVER_VERSION ${upstreamPin}, release/versions.json expects ${pin}`);
+  }
+  if (entry.driver.commit) {
+    // the wheels embed the core built from the npm package, so that package must come from the pinned commit
+    const { gitHead } = (await getVersionMeta(entry.driver.package, entry.driver.version)) ?? {};
+    if (gitHead !== pin) throw new Error(`npm ${entry.driver.package}@${entry.driver.version} was published from ${gitHead}, not from DRIVER_VERSION ${pin}`);
   }
   const tgzMeta = await capture('tar', ['-xzOf', driverTgz, 'package/package.json']);
   const tgzPkg = JSON.parse(tgzMeta);

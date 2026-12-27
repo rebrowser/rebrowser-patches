@@ -1,0 +1,13 @@
+<!doctype html>
+<html data-clicks="0"><head><meta charset="utf-8"><title>any-frame</title></head>
+<body>
+<script>
+// a button in the child, with ?both also one in the top document; the top document counts all clicks
+if (top === window) {
+  addEventListener('message', () => { document.documentElement.dataset.clicks++ })
+  document.body.append(Object.assign(document.createElement('iframe'), { src: '/any-frame.html' }))
+}
+if (top !== window || location.search === '?both') {
+  document.body.append(Object.assign(document.createElement('button'), { textContent: 'Apply', onclick: () => top.postMessage('click', '*') }))
+}
+</script></body></html>

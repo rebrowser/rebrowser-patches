@@ -1,12 +1,12 @@
 {
-  "cliVersion": "1.1.3",
+  "cliVersion": "1.2.0",
   "targets": [
     {
       "package": "puppeteer-core",
-      "version": "25.16.0",
+      "version": "26.3.0",
       "repo": "puppeteer/puppeteer",
-      "ref": "puppeteer-v25.16.0",
-      "previous": "25.14.0",
+      "ref": "puppeteer-v26.3.0",
+      "previous": "25.16.0",
       "role": "release",
       "wrapper": "puppeteer",
       "publish": true,
@@ -14,40 +14,63 @@
     },
     {
       "package": "playwright-core",
-      "version": "1.64.1",
-      "publishVersion": "1.64.102",
+      "version": "1.66.1",
       "repo": "microsoft/playwright",
-      "ref": "v1.64.1",
+      "ref": "v1.66.1",
       "previous": "1.64.1",
       "role": "release",
       "wrapper": "playwright",
       "publish": true,
       "npmTag": "latest"
-    },
-    {
-      "package": "playwright-core",
-      "version": "1.64.0-beta-1791568591000",
-      "repo": "microsoft/playwright",
-      "ref": "1b2924712024804936dbcfe9fabaa655d52325e5",
-      "portFrom": "1.64.1",
-      "role": "python-driver",
-      "publish": false
     }
   ],
   "python": [
     {
       "package": "playwright-python",
-      "version": "1.64.1",
-      "publishVersion": "1.64.102",
+      "version": "1.66.1",
       "repo": "microsoft/playwright-python",
-      "ref": "v1.64.1",
-      "previous": "1.64.0",
+      "ref": "v1.66.1",
+      "previous": "1.64.1",
       "distribution": "rebrowser-playwright",
       "module": "rebrowser_playwright",
-      "driver": { "package": "playwright-core", "version": "1.64.0-beta-1791568591000" }
+      "driver": { "package": "playwright-core", "version": "1.66.1", "commit": "4222ebe7f99e30789ee65f29b14ac9f29f7ff9bd" }
     }
   ],
   "released": [
+    {
+      "package": "puppeteer-core",
+      "version": "25.16.0",
+      "repo": "puppeteer/puppeteer",
+      "ref": "puppeteer-v25.16.0",
+      "wrapper": "puppeteer",
+      "npm": { "rebrowser-puppeteer-core": "25.16.0", "rebrowser-puppeteer": "25.16.0" },
+      "date": "2026-11-02"
+    },
+    {
+      "package": "playwright-core",
+      "version": "1.64.1",
+      "repo": "microsoft/playwright",
+      "ref": "v1.64.1",
+      "wrapper": "playwright",
+      "npm": { "rebrowser-playwright-core": "1.64.102", "rebrowser-playwright": "1.64.102" },
+      "date": "2026-11-02"
+    },
+    {
+      "package": "playwright-python",
+      "version": "1.64.1",
+      "repo": "microsoft/playwright-python",
+      "ref": "v1.64.1",
+      "driver": { "package": "playwright-core", "version": "1.64.0-beta-1791568591000" },
+      "pypi": { "rebrowser-playwright": "1.64.102" },
+      "date": "2026-11-02"
+    },
+    {
+      "package": "rebrowser-patches",
+      "version": "1.1.3",
+      "ref": "v1.1.3",
+      "npm": { "rebrowser-patches": "1.1.3" },
+      "date": "2026-11-02"
+    },
     {
       "package": "puppeteer-core",
       "version": "25.14.0",

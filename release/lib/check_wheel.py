@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inspect a built rebrowser_playwright wheel (used by release/build-python.mjs).
 
-usage: check_wheel.py <wheel> <patched-coreBundle.js> <driver-version> <py-version>
+usage: check_wheel.py <wheel> <patched-coreBundle.js> <driver-core-version> <py-version>
 
 Prints a JSON report; exits non-zero (and prints the failed assertions) when a check fails.
 """
@@ -37,7 +37,7 @@ with zipfile.ZipFile(wheel) as z:
         pj = json.loads(z.read(pkg_json))
         report["driver_package"] = f"{pj.get('name')}@{pj.get('version')}"
         if pj.get("version") != driver_version:
-            failures.append(f"driver package.json version {pj.get('version')} != DRIVER_VERSION {driver_version}")
+            failures.append(f"driver package.json version {pj.get('version')} != {driver_version}")
         if pj.get("name") != "rebrowser-playwright-core":
             failures.append(f"driver package is {pj.get('name')}, expected rebrowser-playwright-core")
 

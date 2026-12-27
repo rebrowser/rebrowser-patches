@@ -4,7 +4,7 @@
 //       positive controls (detected): the unpatched `playwright` of the same version from PyPI; the patched wheel with
 //                                     REBROWSER_PATCHES_RUNTIME_FIX_MODE=0
 //       gates (clean):  patched default and alwaysIsolated
-//   scenarios: three functional checks (evaluate, setContent, click + read) through the Python API; the unpatched
+//   scenarios: four functional checks (evaluate, setContent, click + read, reading texts) through the Python API; the unpatched
 //       control must pass all of them, and so must the patched wheel in default and alwaysIsolated mode.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -94,11 +94,11 @@ export async function run(ctx) {
     const data = lastJsonLine(res.stdout) || { results: [], crash: `no result line (exit ${res.code}): ${tail(res.stderr || res.stdout, 300)}` }
     const results = data.results || []
     const failing = results.filter(x => x.status !== 'ok')
-    const pass = results.length === 3 && failing.length === 0 && !data.crash && !data.launchError
+    const pass = results.length === 4 && failing.length === 0 && !data.crash && !data.launchError
     ctx.log(`[python] scenarios ${c.id}: ${results.length - failing.length}/${results.length} ok${data.crash ? ' ' + data.crash : ''}`)
     s.rows.push({ kind: 'scenarios', config: c.id, control: c.control, pass, results, crash: data.crash, launchError: data.launchError })
     s.gate(`scenarios/${c.id}`, pass,
-      pass ? '3/3 scenarios pass' : `${c.control ? 'unpatched control' : 'patched'} failed: ${[...failing.map(x => `${x.name} [${x.status}${x.error ? ': ' + x.error.slice(0, 100) : ''}]`), data.crash, data.launchError].filter(Boolean).join('; ') || 'expected 3 scenario results, got ' + results.length}`,
+      pass ? '4/4 scenarios pass' : `${c.control ? 'unpatched control' : 'patched'} failed: ${[...failing.map(x => `${x.name} [${x.status}${x.error ? ': ' + x.error.slice(0, 100) : ''}]`), data.crash, data.launchError].filter(Boolean).join('; ') || 'expected 4 scenario results, got ' + results.length}`,
       { broken: c.control })
     configs.push(c)
     for (const x of results) { if (!grid.has(x.name)) grid.set(x.name, {}); grid.get(x.name)[c.id] = x.status }

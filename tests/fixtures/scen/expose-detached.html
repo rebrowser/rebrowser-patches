@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><title>Expose Detached</title></head>
+<body>
+<p id="out"></p>
+<script>
+  // take the exposed function off the global while the document is loading, then call it
+  const add = window.nodeAdd
+  delete window.nodeAdd
+  add(2, 3).then(v => { document.getElementById('out').textContent = String(v) + '|' + typeof window.nodeAdd })
+</script>
+</body></html>

@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>expose-ticket</title></head>
+<body><p id="out"></p>
+<script>
+// Every load of this page asks the exposed function about its own number
+const ticket = String(+(sessionStorage.ticket || 0) + 1)
+sessionStorage.ticket = ticket
+const ask = setInterval(async () => {
+  if (!window.nodeAnswer) return
+  clearInterval(ask)
+  document.getElementById('out').textContent = await window.nodeAnswer(ticket)
+}, 20)
+</script></body></html>
